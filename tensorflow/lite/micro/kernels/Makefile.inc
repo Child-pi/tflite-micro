@@ -38,6 +38,10 @@ $(eval $(call microlite_test,kernel_transpose_conv_test,\
   $(TENSORFLOW_ROOT)tensorflow/lite/micro/kernels/conv_test_common.cc,\
   $(TENSORFLOW_ROOT)tensorflow/lite/micro/kernels/conv_test.h))
 
+$(eval $(call microlite_test,kernel_andes-glue_test,\
+  $(TENSORFLOW_ROOT)tensorflow/lite/micro/kernels/andes/andes-glue_test.cc \
+  $(TENSORFLOW_ROOT)tensorflow/lite/micro/kernels/andes/andes-glue.cc))
+
 $(eval $(call microlite_test,kernel_pow_test,\
 $(TENSORFLOW_ROOT)tensorflow/lite/micro/kernels/pow_test.cc))
 
