@@ -20,6 +20,7 @@ limitations under the License.
 
 #include "tensorflow/lite/c/builtin_op_data.h"
 #include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/micro_common.h"
 #include "tensorflow/lite/kernels/internal/common.h"
 #include "tensorflow/lite/kernels/internal/types.h"
 
@@ -35,6 +36,12 @@ struct ReluOpData {
 struct Relu6OpData {
   int32_t six;
   int32_t zero;
+};
+
+struct GeluOpData {
+  int8_t lut_int8[256];
+  uint8_t lut_uint8[256];
+  int16_t lut_int16[513];
 };
 
 template <typename T>
@@ -80,6 +87,12 @@ void Relu6Quantized(T lower, T upper, const RuntimeShape& input_shape,
 TfLiteStatus ReluPrepare(TfLiteContext* context, TfLiteNode* node);
 
 TfLiteStatus Relu6Prepare(TfLiteContext* context, TfLiteNode* node);
+
+TfLiteStatus GeluPrepare(TfLiteContext* context, TfLiteNode* node);
+
+TFLMRegistration Register_RELU();
+TFLMRegistration Register_RELU6();
+TFLMRegistration Register_GELU();
 
 }  // namespace tflite
 
