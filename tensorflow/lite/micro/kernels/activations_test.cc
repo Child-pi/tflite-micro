@@ -15,6 +15,7 @@ limitations under the License.
 
 #include "tensorflow/lite/c/builtin_op_data.h"
 #include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/kernels/activations.h"
 #include "tensorflow/lite/micro/kernels/kernel_runner.h"
 #include "tensorflow/lite/micro/test_helpers.h"
 #include "tensorflow/lite/micro/testing/micro_test.h"
@@ -249,6 +250,84 @@ void TestRelu6Int16(int* input_dims_data, const float* input_data,
   }
 }
 
+void TestGeluFloat(int* input_dims_data, const float* input_data,
+                   bool approximate, int* output_dims_data, const float* golden,
+                   float* output_data) {
+  TfLiteIntArray* input_dims = IntArrayFromInts(input_dims_data);
+  TfLiteIntArray* output_dims = IntArrayFromInts(output_dims_data);
+  const int output_elements_count = ElementCount(*output_dims);
+
+  constexpr int inputs_size = 1;
+  constexpr int outputs_size = 1;
+  constexpr int tensors_size = inputs_size + outputs_size;
+  TfLiteTensor tensors[tensors_size] = {
+      CreateTensor(input_data, input_dims),
+      CreateTensor(output_data, output_dims),
+  };
+
+  int inputs_array_data[] = {1, 0};
+  TfLiteIntArray* inputs_array = IntArrayFromInts(inputs_array_data);
+  int outputs_array_data[] = {1, 1};
+  TfLiteIntArray* outputs_array = IntArrayFromInts(outputs_array_data);
+
+  TfLiteGeluParams builtin_data = {approximate};
+
+  const TFLMRegistration registration = Register_GELU();
+  micro::KernelRunner runner(registration, tensors, tensors_size, inputs_array,
+                             outputs_array,
+                             reinterpret_cast<void*>(&builtin_data));
+
+  TF_LITE_MICRO_EXPECT_EQ(kTfLiteOk, runner.InitAndPrepare());
+  TF_LITE_MICRO_EXPECT_EQ(kTfLiteOk, runner.Invoke());
+
+  for (int i = 0; i < output_elements_count; ++i) {
+    TF_LITE_MICRO_EXPECT_NEAR(golden[i], output_data[i], 1e-5f);
+  }
+}
+
+template <typename T>
+void TestGeluQuantized(int* input_dims_data, const float* input_data,
+                       T* input_data_quantized, const float input_scale,
+                       const int input_zero_point, bool approximate,
+                       const float* golden, T* golden_quantized,
+                       int* output_dims_data, const float output_scale,
+                       const int output_zero_point, T* output_data) {
+  TfLiteIntArray* input_dims = IntArrayFromInts(input_dims_data);
+  TfLiteIntArray* output_dims = IntArrayFromInts(output_dims_data);
+  const int output_elements_count = ElementCount(*output_dims);
+  constexpr int inputs_size = 1;
+  constexpr int outputs_size = 1;
+  constexpr int tensors_size = inputs_size + outputs_size;
+  TfLiteTensor tensors[tensors_size] = {
+      CreateQuantizedTensor(input_data, input_data_quantized, input_dims,
+                            input_scale, input_zero_point),
+      CreateQuantizedTensor(output_data, output_dims, output_scale,
+                            output_zero_point),
+  };
+
+  int inputs_array_data[] = {1, 0};
+  TfLiteIntArray* inputs_array = IntArrayFromInts(inputs_array_data);
+  int outputs_array_data[] = {1, 1};
+  TfLiteIntArray* outputs_array = IntArrayFromInts(outputs_array_data);
+
+  TfLiteGeluParams builtin_data = {approximate};
+
+  const TFLMRegistration registration = Register_GELU();
+  micro::KernelRunner runner(registration, tensors, tensors_size, inputs_array,
+                             outputs_array,
+                             reinterpret_cast<void*>(&builtin_data));
+
+  TF_LITE_MICRO_EXPECT_EQ(kTfLiteOk, runner.InitAndPrepare());
+  TF_LITE_MICRO_EXPECT_EQ(kTfLiteOk, runner.Invoke());
+
+  Quantize(golden, golden_quantized, output_elements_count, output_scale,
+           output_zero_point);
+
+  for (int i = 0; i < output_elements_count; ++i) {
+    TF_LITE_MICRO_EXPECT_NEAR(golden_quantized[i], output_data[i], 1.01f);
+  }
+}
+
 }  // namespace
 }  // namespace testing
 }  // namespace tflite
@@ -370,6 +449,74 @@ TF_LITE_MICRO_TEST(SimpleRelu6TestInt16) {
                                   input_scale, input_zero_point, golden,
                                   golden_quantized, output_shape, output_scale,
                                   output_zero_point, output_data);
+}
+
+TF_LITE_MICRO_TEST(GeluTestFloat) {
+  const int output_elements_count = 6;
+  int input_shape[] = {2, 2, 3};
+  const float input_data[] = {0.0f, 1.0f, 3.0f, 1.0f, -1.0f, -2.0f};
+  const float golden[] = {0.0f, 0.8413447f, 2.9959503f, 0.8413447f, -0.1586552f,
+                          -0.0455002f};
+  int output_shape[] = {2, 2, 3};
+  float output_data[output_elements_count];
+  tflite::testing::TestGeluFloat(input_shape, input_data, false, output_shape,
+                                 golden, output_data);
+}
+
+TF_LITE_MICRO_TEST(GeluTestFloatApproximate) {
+  const int output_elements_count = 6;
+  int input_shape[] = {2, 2, 3};
+  const float input_data[] = {0.0f, 1.0f, 3.0f, 1.0f, -1.0f, -2.0f};
+  const float golden[] = {0.0f, 0.841192f, 2.9963627f, 0.841192f, -0.158808f,
+                          -0.0454023f};
+  int output_shape[] = {2, 2, 3};
+  float output_data[output_elements_count];
+  tflite::testing::TestGeluFloat(input_shape, input_data, true, output_shape,
+                                 golden, output_data);
+}
+
+TF_LITE_MICRO_TEST(GeluTestInt8) {
+  const int elements_count = 6;
+  int input_shape[] = {2, 2, 3};
+  const float input_data[] = {0.0f, 1.0f, 3.0f, 1.0f, -1.0f, -2.0f};
+  const float golden[] = {0.0f, 0.8413447f, 2.9959503f, 0.8413447f, -0.1586552f,
+                          -0.0455002f};
+  int8_t input_quantized[elements_count];
+  int8_t golden_quantized[elements_count];
+  int8_t output_data[elements_count];
+  int output_shape[] = {2, 2, 3};
+
+  const float input_scale = 6.0f / 255.0f;
+  const int input_zero_point = 0;
+  const float output_scale = 6.0f / 255.0f;
+  const int output_zero_point = 0;
+
+  tflite::testing::TestGeluQuantized<int8_t>(
+      input_shape, input_data, input_quantized, input_scale, input_zero_point,
+      false, golden, golden_quantized, output_shape, output_scale,
+      output_zero_point, output_data);
+}
+
+TF_LITE_MICRO_TEST(GeluTestInt16) {
+  const int elements_count = 6;
+  int input_shape[] = {2, 2, 3};
+  const float input_data[] = {0.0f, 1.0f, 3.0f, 1.0f, -1.0f, -2.0f};
+  const float golden[] = {0.0f, 0.8413447f, 2.9959503f, 0.8413447f, -0.1586552f,
+                          -0.0455002f};
+  int16_t input_quantized[elements_count];
+  int16_t golden_quantized[elements_count];
+  int16_t output_data[elements_count];
+  int output_shape[] = {2, 2, 3};
+
+  const float input_scale = 6.0f / 32767.0f;
+  const int input_zero_point = 0;
+  const float output_scale = 6.0f / 32767.0f;
+  const int output_zero_point = 0;
+
+  tflite::testing::TestGeluQuantized<int16_t>(
+      input_shape, input_data, input_quantized, input_scale, input_zero_point,
+      false, golden, golden_quantized, output_shape, output_scale,
+      output_zero_point, output_data);
 }
 
 TF_LITE_MICRO_TESTS_END

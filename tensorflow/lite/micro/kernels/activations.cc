@@ -21,6 +21,7 @@ limitations under the License.
 #include "tensorflow/lite/kernels/internal/quantization_util.h"
 #include "tensorflow/lite/kernels/internal/tensor_ctypes.h"
 #include "tensorflow/lite/kernels/internal/types.h"
+#include "tensorflow/lite/kernels/internal/reference/gelu.h"
 #include "tensorflow/lite/kernels/kernel_util.h"
 #include "tensorflow/lite/kernels/op_macros.h"
 #include "tensorflow/lite/micro/kernels/kernel_util.h"
@@ -125,6 +126,62 @@ TfLiteStatus Relu6Eval(TfLiteContext* context, TfLiteNode* node) {
   }
 }
 
+void* GeluInit(TfLiteContext* context, const char* buffer, size_t length) {
+  TFLITE_DCHECK(context->AllocatePersistentBuffer != nullptr);
+  return context->AllocatePersistentBuffer(context, sizeof(GeluOpData));
+}
+
+TfLiteStatus GeluEval(TfLiteContext* context, TfLiteNode* node) {
+  TFLITE_DCHECK(node->user_data != nullptr);
+  const GeluOpData& data = *(static_cast<const GeluOpData*>(node->user_data));
+  const auto* params = static_cast<const TfLiteGeluParams*>(node->builtin_data);
+
+  const TfLiteEvalTensor* input =
+      tflite::micro::GetEvalInput(context, node, kActivationsInputTensor);
+  TfLiteEvalTensor* output =
+      tflite::micro::GetEvalOutput(context, node, kActivationsOutputTensor);
+
+  switch (input->type) {
+    case kTfLiteFloat32: {
+      reference_ops::Gelu(tflite::micro::GetTensorShape(input),
+                          tflite::micro::GetTensorData<float>(input),
+                          params->approximate,
+                          tflite::micro::GetTensorShape(output),
+                          tflite::micro::GetTensorData<float>(output));
+      return kTfLiteOk;
+    }
+    case kTfLiteInt8: {
+      reference_ops::LookupTable(
+          tflite::micro::GetTensorData<int8_t>(input),
+          MatchingFlatSize(tflite::micro::GetTensorShape(input),
+                           tflite::micro::GetTensorShape(output)),
+          data.lut_int8, tflite::micro::GetTensorData<int8_t>(output));
+      return kTfLiteOk;
+    }
+    case kTfLiteUInt8: {
+      reference_ops::LookupTable(
+          tflite::micro::GetTensorData<uint8_t>(input),
+          MatchingFlatSize(tflite::micro::GetTensorShape(input),
+                           tflite::micro::GetTensorShape(output)),
+          data.lut_uint8, tflite::micro::GetTensorData<uint8_t>(output));
+      return kTfLiteOk;
+    }
+    case kTfLiteInt16: {
+      reference_ops::LookupTableInt16(
+          tflite::micro::GetTensorData<int16_t>(input),
+          MatchingFlatSize(tflite::micro::GetTensorShape(input),
+                           tflite::micro::GetTensorShape(output)),
+          data.lut_int16, tflite::micro::GetTensorData<int16_t>(output));
+      return kTfLiteOk;
+    }
+    default: {
+      MicroPrintf("Only float32/int8/uint8/int16 is supported currently, got %s",
+                  TfLiteTypeGetName(input->type));
+      return kTfLiteError;
+    }
+  }
+}
+
 }  // namespace
 
 TFLMRegistration Register_RELU() {
@@ -133,6 +190,10 @@ TFLMRegistration Register_RELU() {
 
 TFLMRegistration Register_RELU6() {
   return tflite::micro::RegisterOp(Relu6Init, Relu6Prepare, Relu6Eval);
+}
+
+TFLMRegistration Register_GELU() {
+  return tflite::micro::RegisterOp(GeluInit, GeluPrepare, GeluEval);
 }
 
 }  // namespace tflite
